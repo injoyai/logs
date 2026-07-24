@@ -139,7 +139,7 @@ func SetLevelWithAll() {
 }
 
 // SetFormatter 设置所有实体的输出格式
-func SetFormatter(f IFormatter) {
+func SetFormatter(f Formatter) {
 	m.Range(func(key, value interface{}) bool {
 		value.(*Entity).SetFormatter(f)
 		return true

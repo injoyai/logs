@@ -1,7 +1,6 @@
 package logs
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -21,17 +20,27 @@ import (
 		[信息] 2006-01-02 15:04:05 format.go:12 [tag] 默认输出 key=value
 */
 
-// IFormatter 格式化接口，自定义输出格式
-// attrs 包含 With 绑定的属性和本次日志调用的属性
-type IFormatter interface {
-	Formatter(e *Entity, msg string, attrs ...slog.Attr) string
+// FormatRecord 格式化上下文，聚合 formatter 所需的全部信息
+// 持久配置（Name/Tags）来自 handler，per-call 数据（Time/PC/Msg/Attrs）来自 slog.Record
+type FormatRecord struct {
+	Name  string      // 实体名
+	Tags  []string    // 标签
+	Time  time.Time   // 日志时间
+	PC    uintptr     // 调用者 PC
+	Msg   string      // 日志消息
+	Attrs []slog.Attr // 属性（With 绑定 + 本次调用）
+}
+
+// Formatter 格式化接口，自定义输出格式
+type Formatter interface {
+	Format(r *FormatRecord) string
 }
 
 // FormatFunc 函数类型适配 IFormatter
-type FormatFunc func(e *Entity, msg string, attrs ...slog.Attr) string
+type FormatFunc func(r *FormatRecord) string
 
-func (f FormatFunc) Formatter(e *Entity, msg string, attrs ...slog.Attr) string {
-	return f(e, msg, attrs...)
+func (f FormatFunc) Format(r *FormatRecord) string {
+	return f(r)
 }
 
 // 默认格式化器变量
@@ -41,16 +50,41 @@ var (
 	JsonFormatter    = FormatFunc(jsonFormat)
 )
 
-// defaultFormat 默认格式：[tags] msg key=value
-func defaultFormat(e *Entity, msg string, attrs ...slog.Attr) string {
+// defaultFormat 默认格式：[name] date time file [tags] msg key=value
+// 始终输出时间和调用者位置（Time/PC 提供时）
+func defaultFormat(r *FormatRecord) string {
 	var b strings.Builder
-	for _, t := range e.GetTag() {
+	// [name]
+	if r.Name != "" {
+		b.WriteString("[")
+		b.WriteString(r.Name)
+		b.WriteString("] ")
+	}
+	// time
+	if !r.Time.IsZero() {
+		b.WriteString(r.Time.Format(time.DateTime))
+		b.WriteByte(' ')
+	}
+	// caller file:line
+	if r.PC != 0 {
+		f, l := sourceLine(r.PC)
+		if f != "" {
+			b.WriteString(f)
+			b.WriteByte(':')
+			b.WriteString(strconv.Itoa(l))
+			b.WriteByte(' ')
+		}
+	}
+	// tags
+	for _, t := range r.Tags {
 		b.WriteString("[")
 		b.WriteString(t)
 		b.WriteString("]")
 	}
-	b.WriteString(msg)
-	for _, a := range attrs {
+	// msg
+	b.WriteString(r.Msg)
+	// attrs
+	for _, a := range r.Attrs {
 		b.WriteByte(' ')
 		b.WriteString(a.String())
 	}
@@ -58,17 +92,27 @@ func defaultFormat(e *Entity, msg string, attrs ...slog.Attr) string {
 }
 
 // timeFormat 时间格式：HH:MM:SS [tags] msg key=value
-func timeFormat(e *Entity, msg string, attrs ...slog.Attr) string {
+// 只输出时间，不输出文件路径
+func timeFormat(r *FormatRecord) string {
 	var b strings.Builder
-	b.WriteString(time.Now().Format(time.TimeOnly))
+	b.WriteString(r.Time.Format(time.TimeOnly))
 	b.WriteByte(' ')
-	for _, t := range e.GetTag() {
+	// [name]
+	if r.Name != "" {
+		b.WriteString("[")
+		b.WriteString(r.Name)
+		b.WriteString("] ")
+	}
+	// tags
+	for _, t := range r.Tags {
 		b.WriteString("[")
 		b.WriteString(t)
 		b.WriteString("]")
 	}
-	b.WriteString(msg)
-	for _, a := range attrs {
+	// msg
+	b.WriteString(r.Msg)
+	// attrs
+	for _, a := range r.Attrs {
 		b.WriteByte(' ')
 		b.WriteString(a.String())
 	}
@@ -76,14 +120,14 @@ func timeFormat(e *Entity, msg string, attrs ...slog.Attr) string {
 }
 
 // jsonFormat JSON 格式，attrs 嵌入 JSON 对象
-func jsonFormat(e *Entity, msg string, attrs ...slog.Attr) string {
+func jsonFormat(r *FormatRecord) string {
 	m := map[string]interface{}{
-		"level": e.GetName(),
-		"time":  time.Now().Format(time.DateTime),
-		"tag":   e.GetTag(),
-		"msg":   msg,
+		"name": r.Name,
+		"time": r.Time.Format(time.RFC3339),
+		"tag":  r.Tags,
+		"msg":  r.Msg,
 	}
-	for _, a := range attrs {
+	for _, a := range r.Attrs {
 		m[a.Key] = a.Value.Any()
 	}
 	b, _ := json.Marshal(m)
@@ -99,9 +143,7 @@ type handlerConfig struct {
 	tags      []string        // 标签
 	color     color.Attribute // 颜色
 	showColor bool            // 是否显示颜色
-	formatter IFormatter      // 自定义格式化器（可选）
-	showTime  bool            // 是否显示时间
-	showFile  bool            // 是否显示文件位置
+	formatter Formatter       // 自定义格式化器（可选，nil 时用 DefaultFormatter）
 }
 
 //================================= textHandler =================================
@@ -115,13 +157,7 @@ type textHandler struct {
 }
 
 func newTextHandler(w io.Writer, cfg *handlerConfig) slog.Handler {
-	h := &textHandler{w: w, cfg: *cfg}
-	// 无自定义格式化器时，默认显示时间和文件
-	if h.cfg.formatter == nil {
-		h.cfg.showTime = true
-		h.cfg.showFile = true
-	}
-	return h
+	return &textHandler{w: w, cfg: *cfg}
 }
 
 func (h *textHandler) Enabled(_ context.Context, l slog.Level) bool {
@@ -133,8 +169,6 @@ func (h *textHandler) Enabled(_ context.Context, l slog.Level) bool {
 }
 
 func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
-	var output string
-
 	// 收集所有 attrs：pre-bound + record
 	allAttrs := make([]slog.Attr, 0, len(h.attrs)+r.NumAttrs())
 	allAttrs = append(allAttrs, h.attrs...)
@@ -143,14 +177,22 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 		return true
 	})
 
-	if h.cfg.formatter != nil {
-		// 使用自定义 IFormatter，formatter 完全控制输出格式
-		entity := &Entity{name: h.cfg.name, tags: h.cfg.tags}
-		output = h.cfg.formatter.Formatter(entity, r.Message, allAttrs...)
-	} else {
-		// 默认格式化（含 name/time/file/tags/msg/attrs）
-		output = h.defaultFormat(r, allAttrs)
+	// 构造 FormatRecord，聚合 formatter 所需的全部信息
+	rec := &FormatRecord{
+		Name:  h.cfg.name,
+		Tags:  h.cfg.tags,
+		Time:  r.Time,
+		PC:    r.PC,
+		Msg:   r.Message,
+		Attrs: allAttrs,
 	}
+
+	// 统一走 formatter，无自定义 formatter 时用 DefaultFormatter
+	formatter := h.cfg.formatter
+	if formatter == nil {
+		formatter = DefaultFormatter
+	}
+	output := formatter.Format(rec)
 
 	if !strings.HasSuffix(output, "\n") {
 		output += "\n"
@@ -168,52 +210,6 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 
 	_, err := h.w.Write(data)
 	return err
-}
-
-// defaultFormat 默认格式化：[name] date time file [tags] message attrs
-func (h *textHandler) defaultFormat(r slog.Record, attrs []slog.Attr) string {
-	var buf bytes.Buffer
-
-	// [name]
-	if h.cfg.name != "" {
-		buf.WriteString("[")
-		buf.WriteString(h.cfg.name)
-		buf.WriteString("] ")
-	}
-
-	// time
-	if h.cfg.showTime && !r.Time.IsZero() {
-		buf.WriteString(r.Time.Format("2006-01-02 15:04:05"))
-		buf.WriteByte(' ')
-	}
-
-	// caller file:line
-	if h.cfg.showFile && r.PC != 0 {
-		f, l := sourceLine(r.PC)
-		if f != "" {
-			buf.WriteString(f)
-			buf.WriteByte(':')
-			buf.WriteString(strconv.Itoa(l))
-			buf.WriteByte(' ')
-		}
-	}
-
-	// tags
-	for _, tag := range h.cfg.tags {
-		buf.WriteString("[")
-		buf.WriteString(tag)
-		buf.WriteString("]")
-	}
-
-	// message
-	buf.WriteString(r.Message)
-
-	// attrs
-	for _, a := range attrs {
-		writeAttr(&buf, a)
-	}
-
-	return buf.String()
 }
 
 func (h *textHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
@@ -239,7 +235,7 @@ type multiHandler struct {
 	mu        sync.RWMutex
 	handlers  []slog.Handler
 	level     slog.Leveler
-	formatter IFormatter
+	formatter Formatter
 }
 
 func newMultiHandler(level slog.Leveler) *multiHandler {
@@ -325,28 +321,20 @@ func (m *multiHandler) rebuild(hs []slog.Handler) {
 }
 
 // getFormatter 获取格式化器
-func (m *multiHandler) getFormatter() IFormatter {
+func (m *multiHandler) getFormatter() Formatter {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.formatter
 }
 
 // setFormatter 设置格式化器
-func (m *multiHandler) setFormatter(f IFormatter) {
+func (m *multiHandler) setFormatter(f Formatter) {
 	m.mu.Lock()
 	m.formatter = f
 	m.mu.Unlock()
 }
 
 //================================= 辅助函数 =================================
-
-// writeAttr 写入属性到 buffer
-func writeAttr(buf *bytes.Buffer, a slog.Attr) {
-	buf.WriteByte(' ')
-	buf.WriteString(a.Key)
-	buf.WriteByte('=')
-	buf.WriteString(a.Value.String())
-}
 
 // sourceLine 从 PC 获取文件名和行号
 func sourceLine(pc uintptr) (string, int) {

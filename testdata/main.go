@@ -1,31 +1,21 @@
 package main
 
 import (
-	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/injoyai/logs"
+	"github.com/injoyai/logs/v2"
 )
 
 type _format struct{}
 
-func (_format) Formatter(e *logs.Entity, msg string, attrs ...slog.Attr) string {
+func (_format) Format(f *logs.FormatRecord) string {
 	var b strings.Builder
-
 	b.WriteString("[Format] ")
-	// [name]
-	if name := e.GetName(); name != "" {
-		b.WriteString("[")
-		b.WriteString(name)
-		b.WriteString("] ")
-	}
-	b.WriteString(msg)
-	for _, a := range attrs {
+	b.WriteString(f.Msg)
+	for _, a := range f.Attrs {
 		b.WriteByte(' ')
-		b.WriteString(a.Key)
-		b.WriteByte('=')
-		b.WriteString(a.Value.String())
+		b.WriteString(a.String())
 	}
 	return b.String()
 }

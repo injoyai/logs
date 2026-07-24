@@ -227,7 +227,7 @@ func (e *Entity) setCaller(n int) *Entity {
 }
 
 // SetFormatter 设置格式化器（兼容旧 API，内部转换为 handler）
-func (e *Entity) SetFormatter(f IFormatter) *Entity {
+func (e *Entity) SetFormatter(f Formatter) *Entity {
 	if f != nil {
 		e.mu.Lock()
 		e.handler.setFormatter(f)
