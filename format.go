@@ -18,32 +18,31 @@ import (
 /*
 	格式化处理，基于 slog.Handler 实现
 	默认输出格式:
-		[信息] 2006-01-02 15:04:05 logs_format.go:12 [tag] 默认输出 key=value
+		[信息] 2006-01-02 15:04:05 format.go:12 [tag] 默认输出 key=value
 */
 
-// IFormatter 兼容旧版的格式化接口
-// 注意：使用 IFormatter 时，caller 信息和 attrs 可能不可用
+// IFormatter 格式化接口，自定义输出格式
+// attrs 包含 With 绑定的属性和本次日志调用的属性
 type IFormatter interface {
-	Formatter(e *Entity, msg string) string
+	Formatter(e *Entity, msg string, attrs ...slog.Attr) string
 }
 
 // FormatFunc 函数类型适配 IFormatter
-type FormatFunc func(e *Entity, msg string) string
+type FormatFunc func(e *Entity, msg string, attrs ...slog.Attr) string
 
-func (f FormatFunc) Formatter(e *Entity, msg string) string { return f(e, msg) }
+func (f FormatFunc) Formatter(e *Entity, msg string, attrs ...slog.Attr) string {
+	return f(e, msg, attrs...)
+}
 
-// 默认格式化器变量（兼容旧版 API）
+// 默认格式化器变量
 var (
-	DefaultFormatter = FDefault
-	FDefault         = FormatFunc(defaultFormat)
-	TimeFormatter    = FTime
-	FTime            = FormatFunc(timeFormat)
-	FJson            = FormatFunc(jsonFormat)
+	DefaultFormatter = FormatFunc(defaultFormat)
+	TimeFormatter    = FormatFunc(timeFormat)
+	JsonFormatter    = FormatFunc(jsonFormat)
 )
 
-// defaultFormat 默认格式：[name] [tags] msg
-// 时间和文件信息由 textHandler 处理
-func defaultFormat(e *Entity, msg string) string {
+// defaultFormat 默认格式：[tags] msg key=value
+func defaultFormat(e *Entity, msg string, attrs ...slog.Attr) string {
 	var b strings.Builder
 	for _, t := range e.GetTag() {
 		b.WriteString("[")
@@ -51,11 +50,15 @@ func defaultFormat(e *Entity, msg string) string {
 		b.WriteString("]")
 	}
 	b.WriteString(msg)
+	for _, a := range attrs {
+		b.WriteByte(' ')
+		b.WriteString(a.String())
+	}
 	return b.String()
 }
 
-// timeFormat 时间格式
-func timeFormat(e *Entity, msg string) string {
+// timeFormat 时间格式：HH:MM:SS [tags] msg key=value
+func timeFormat(e *Entity, msg string, attrs ...slog.Attr) string {
 	var b strings.Builder
 	b.WriteString(time.Now().Format(time.TimeOnly))
 	b.WriteByte(' ')
@@ -65,16 +68,23 @@ func timeFormat(e *Entity, msg string) string {
 		b.WriteString("]")
 	}
 	b.WriteString(msg)
+	for _, a := range attrs {
+		b.WriteByte(' ')
+		b.WriteString(a.String())
+	}
 	return b.String()
 }
 
-// jsonFormat JSON 格式
-func jsonFormat(e *Entity, msg string) string {
+// jsonFormat JSON 格式，attrs 嵌入 JSON 对象
+func jsonFormat(e *Entity, msg string, attrs ...slog.Attr) string {
 	m := map[string]interface{}{
 		"level": e.GetName(),
-		"time":  time.Now().Format(time.RFC3339),
+		"time":  time.Now().Format(time.DateTime),
 		"tag":   e.GetTag(),
 		"msg":   msg,
+	}
+	for _, a := range attrs {
+		m[a.Key] = a.Value.Any()
 	}
 	b, _ := json.Marshal(m)
 	return string(b)
@@ -125,13 +135,21 @@ func (h *textHandler) Enabled(_ context.Context, l slog.Level) bool {
 func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 	var output string
 
+	// 收集所有 attrs：pre-bound + record
+	allAttrs := make([]slog.Attr, 0, len(h.attrs)+r.NumAttrs())
+	allAttrs = append(allAttrs, h.attrs...)
+	r.Attrs(func(a slog.Attr) bool {
+		allAttrs = append(allAttrs, a)
+		return true
+	})
+
 	if h.cfg.formatter != nil {
-		// 使用自定义 IFormatter（兼容旧版，无 caller 信息）
+		// 使用自定义 IFormatter，formatter 完全控制输出格式
 		entity := &Entity{name: h.cfg.name, tags: h.cfg.tags}
-		output = h.cfg.formatter.Formatter(entity, r.Message)
+		output = h.cfg.formatter.Formatter(entity, r.Message, allAttrs...)
 	} else {
-		// 默认格式化
-		output = h.defaultFormat(r)
+		// 默认格式化（含 name/time/file/tags/msg/attrs）
+		output = h.defaultFormat(r, allAttrs)
 	}
 
 	if !strings.HasSuffix(output, "\n") {
@@ -153,7 +171,7 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 }
 
 // defaultFormat 默认格式化：[name] date time file [tags] message attrs
-func (h *textHandler) defaultFormat(r slog.Record) string {
+func (h *textHandler) defaultFormat(r slog.Record, attrs []slog.Attr) string {
 	var buf bytes.Buffer
 
 	// [name]
@@ -190,16 +208,10 @@ func (h *textHandler) defaultFormat(r slog.Record) string {
 	// message
 	buf.WriteString(r.Message)
 
-	// pre-bound attrs
-	for _, a := range h.attrs {
+	// attrs
+	for _, a := range attrs {
 		writeAttr(&buf, a)
 	}
-
-	// record attrs
-	r.Attrs(func(a slog.Attr) bool {
-		writeAttr(&buf, a)
-		return true
-	})
 
 	return buf.String()
 }

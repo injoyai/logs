@@ -148,12 +148,12 @@ func SetFormatter(f IFormatter) {
 
 // SetFormatterWithDefault 设置输出格式为默认
 func SetFormatterWithDefault() {
-	SetFormatter(FDefault)
+	SetFormatter(DefaultFormatter)
 }
 
 // SetFormatterWithTime 设置输出格式为仅时间
 func SetFormatterWithTime() {
-	SetFormatter(FTime)
+	SetFormatter(TimeFormatter)
 }
 
 //================================= 预设日志函数 =================================

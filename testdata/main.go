@@ -1,6 +1,8 @@
 package main
 
 import (
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/injoyai/logs"
@@ -8,8 +10,24 @@ import (
 
 type _format struct{}
 
-func (_format) Formatter(e *logs.Entity, msg string) string {
-	return "[Format] " + msg
+func (_format) Formatter(e *logs.Entity, msg string, attrs ...slog.Attr) string {
+	var b strings.Builder
+
+	b.WriteString("[Format] ")
+	// [name]
+	if name := e.GetName(); name != "" {
+		b.WriteString("[")
+		b.WriteString(name)
+		b.WriteString("] ")
+	}
+	b.WriteString(msg)
+	for _, a := range attrs {
+		b.WriteByte(' ')
+		b.WriteString(a.Key)
+		b.WriteByte('=')
+		b.WriteString(a.Value.String())
+	}
+	return b.String()
 }
 
 func main() {
@@ -76,7 +94,8 @@ func main() {
 	logs.Debug("Format Debug")
 	logs.Info("Format Info")
 	logs.Err("Format Err")
-	logs.SetFormatter(logs.DefaultFormatter)
+	logs.SetFormatterWithDefault()
+	logs.Err("Format Err")
 
 	//===================测试结构化日志（新增）===================
 
