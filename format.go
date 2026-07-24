@@ -123,7 +123,7 @@ func timeFormat(r *FormatRecord) string {
 func jsonFormat(r *FormatRecord) string {
 	m := map[string]interface{}{
 		"name": r.Name,
-		"time": r.Time.Format(time.RFC3339),
+		"time": r.Time.Format(time.DateTime),
 		"tag":  r.Tags,
 		"msg":  r.Msg,
 	}
