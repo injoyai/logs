@@ -1,15 +1,21 @@
 package main
 
 import (
-	"github.com/injoyai/logs"
-	"log"
 	"time"
+
+	"github.com/injoyai/logs"
 )
+
+type _format struct{}
+
+func (_format) Formatter(e *logs.Entity, msg string) string {
+	return "[Format] " + msg
+}
 
 func main() {
 
 	logs.Info("测试xxln,xxf,write")
-	logs.Debugf("不换行")
+	logs.Debugf("默认换行")
 	logs.Debugf("换行\n")
 	logs.Debugf("换行*2\n\n")
 	logs.Debug("456")
@@ -28,7 +34,7 @@ func main() {
 	logs.AddWriter(logs.NewWriteColor(w), w2)
 	<-time.After(time.Second * 5)
 
-	logs.Stdout.EnableFilter()
+	logs.EnableStdoutFilter()
 
 	<-time.After(time.Second * 5)
 
@@ -59,14 +65,6 @@ func main() {
 	logs.Err("Level Err After")
 	logs.SetLevel(logs.LevelAll)
 
-	//===================测试Flag===================
-
-	logs.Info("测试Flag")
-	logs.DefaultFormatter.SetFlag(log.Ltime)
-	logs.Read("read")
-	logs.Debug("debug")
-	logs.DefaultFormatter.SetFlag(log.Ldate | log.Ltime | log.Lshortfile)
-
 	//===================测试Formatter===================
 
 	logs.Info("测试Formatter")
@@ -79,6 +77,12 @@ func main() {
 	logs.Info("Format Info")
 	logs.Err("Format Err")
 	logs.SetFormatter(logs.DefaultFormatter)
+
+	//===================测试结构化日志（新增）===================
+
+	logs.Info("测试结构化日志")
+	logs.Log(logs.LevelInfo, "用户登录", "user", "alice", "ip", "192.168.1.1")
+	logs.With("request_id", "abc123").Log(logs.LevelInfo, "处理请求")
 
 	//===================测试Panic和Fatal===================
 
@@ -99,10 +103,4 @@ func main() {
 func testPanic() {
 	defer func() { recover() }()
 	logs.Panic("Panic")
-}
-
-type _format struct{}
-
-func (_format) Formatter(e *logs.Entity, msg string) string {
-	return "[Format] " + msg
 }

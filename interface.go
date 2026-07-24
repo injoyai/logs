@@ -1,5 +1,6 @@
 package logs
 
+// Logger 日志适配器，用于依赖注入
 type Logger struct{}
 
 func (*Logger) Trace(v ...interface{}) { Trace(v...) }
